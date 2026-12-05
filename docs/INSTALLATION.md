@@ -103,6 +103,9 @@ opened as `http://127.0.0.1:3000`, add that exact origin to both
 `CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS` — origins are not
 interchangeable.
 
+For the full consumption guide — the cookie-auth flow, CSRF, and every endpoint
+with examples — see [FRONTEND.md](FRONTEND.md).
+
 ## Background tasks (Celery)
 
 Route line geometry is built off the request path by the Celery task

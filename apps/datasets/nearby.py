@@ -17,21 +17,24 @@ import math
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import timedelta
 
 from django.contrib.gis.geos import GEOSException, Point
 from django.db import transaction
+from django.db.models import F
+from django.utils import timezone
 
-from .models import NearbyPlace
+from .models import NearbyFetch, NearbyPlace
 
 # Overpass mirrors, tried in order until one answers.
 OVERPASS_ENDPOINTS = (
-    "https://overpass-api.de/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
+    ("https://ovp.dresel.systems/api-as/interpreter", 10),
+    ("https://overpass.private.coffee/api/interpreter", 4),
+    ("https://overpass-api.de/api/interpreter", 4),
 )
-OVERPASS_TIMEOUT_S = 25
-# Search radius and per-category cap. 2 km keeps nearby places genuinely close
+# Search radius and per-category cap. 1.5 km balances useful provincial results
 # to the lot; the per-category cap keeps dense urban results manageable.
-RADIUS_M = 2000
+RADIUS_M = 1500
 PER_CATEGORY = 6
 
 CATEGORIES = ("school", "transport", "dining", "cafe", "groceries", "health", "finance")
@@ -105,36 +108,30 @@ def _coordinates(value) -> tuple[float, float] | None:
 
 def _overpass_query(lat: float, lng: float) -> str:
     around = f"(around:{RADIUS_M},{lat},{lng})"
-    selectors = (
-        "amenity=school",
-        "amenity=kindergarten",
-        "amenity=college",
-        "amenity=university",
-        "amenity=cafe",
-        "amenity=restaurant",
-        "amenity=fast_food",
-        "amenity=bank",
-        "amenity=atm",
-        "amenity=pharmacy",
-        "amenity=hospital",
-        "amenity=clinic",
-        "amenity=doctors",
-        "amenity=bus_station",
-        "highway=bus_stop",
-        "railway=station",
-        "shop=supermarket",
-        "shop=convenience",
-        "shop=grocery",
+    # Four regex selectors are materially faster and less likely to time out
+    # than repeating one nwr scan for every individual tag value.
+    amenities = "|".join(
+        (
+            "school", "kindergarten", "college", "university", "cafe",
+            "restaurant", "fast_food", "bank", "atm", "pharmacy", "hospital",
+            "clinic", "doctors", "bus_station",
+        )
     )
-    nodes = "".join(f"node[{sel}]{around};" for sel in selectors)
+    shops = "supermarket|convenience|grocery|greengrocer"
+    nodes = (
+        f'nwr[amenity~"^({amenities})$"]{around};'
+        f"nwr[highway=bus_stop]{around};"
+        f"nwr[railway=station]{around};"
+        f'nwr[shop~"^({shops})$"]{around};'
+    )
     limit = PER_CATEGORY * len(CATEGORIES) * 3
-    return f"[out:json][timeout:20];({nodes});out body {limit};"
+    return f"[out:json][timeout:5];({nodes});out center {limit};"
 
 
-def fetch_overpass_elements(lat: float, lng: float) -> list[dict]:
-    """Fetch raw OSM nodes near a point. Returns ``[]`` if every mirror fails."""
+def fetch_overpass_elements(lat: float, lng: float) -> list[dict] | None:
+    """Fetch OSM elements near a point; ``None`` means every mirror failed."""
     body = urllib.parse.urlencode({"data": _overpass_query(lat, lng)}).encode()
-    for endpoint in OVERPASS_ENDPOINTS:
+    for endpoint, timeout_s in OVERPASS_ENDPOINTS:
         request = urllib.request.Request(
             endpoint,
             data=body,
@@ -144,14 +141,14 @@ def fetch_overpass_elements(lat: float, lng: float) -> list[dict]:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=OVERPASS_TIMEOUT_S) as response:
+            with urllib.request.urlopen(request, timeout=timeout_s) as response:
                 payload = json.loads(response.read().decode())
         except (urllib.error.URLError, TimeoutError, ValueError, OSError):
             continue
         elements = payload.get("elements")
-        if isinstance(elements, list) and elements:
+        if isinstance(elements, list):
             return elements
-    return []
+    return None
 
 
 def _places_from_elements(elements: list[dict], origin: tuple[float, float]) -> list[dict]:
@@ -159,8 +156,9 @@ def _places_from_elements(elements: list[dict], origin: tuple[float, float]) -> 
     by_category: dict[str, list[dict]] = {category: [] for category in CATEGORIES}
     seen: set[str] = set()
     for element in elements:
-        lat = element.get("lat")
-        lon = element.get("lon")
+        center = element.get("center") if isinstance(element.get("center"), dict) else {}
+        lat = element.get("lat", center.get("lat"))
+        lon = element.get("lon", center.get("lon"))
         tags = element.get("tags")
         if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
             continue
@@ -229,13 +227,41 @@ def sync_property_nearby(property_id: str, coordinates) -> int:
     origin = _coordinates(coordinates)
     if not property_id or origin is None:
         return 0
+    center = Point(origin[1], origin[0], srid=4326)
+    state, _ = NearbyFetch.objects.get_or_create(
+        property_id=property_id,
+        defaults={"center": center, "radius_m": RADIUS_M},
+    )
+    state.center = center
+    state.radius_m = RADIUS_M
+    state.status = "pending"
+    state.attempts = F("attempts") + 1
+    state.retry_after = None
+    state.save()
     elements = fetch_overpass_elements(origin[0], origin[1])
-    if not elements:
+    if elements is None:
+        NearbyFetch.objects.filter(pk=state.pk).update(
+            status="failed",
+            retry_after=timezone.now() + timedelta(minutes=5),
+            completed_at=timezone.now(),
+        )
         return 0
     places = _places_from_elements(elements, origin)
     if not places:
+        NearbyPlace.objects.filter(property_id=property_id).delete()
+        NearbyFetch.objects.filter(pk=state.pk).update(
+            status="empty",
+            retry_after=None,
+            completed_at=timezone.now(),
+        )
         return 0
-    return _store_places(property_id, places)
+    written = _store_places(property_id, places)
+    NearbyFetch.objects.filter(pk=state.pk).update(
+        status="ready",
+        retry_after=None,
+        completed_at=timezone.now(),
+    )
+    return written
 
 
 def properties_needing_nearby(payload, force: bool = False) -> list[tuple[str, list]]:
@@ -263,10 +289,16 @@ def properties_needing_nearby(payload, force: bool = False) -> list[tuple[str, l
     if force:
         return candidates
 
+    property_ids = [pid for pid, _ in candidates]
     existing = set(
-        NearbyPlace.objects.filter(
-            property_id__in=[pid for pid, _ in candidates]
-        ).values_list("property_id", flat=True)
+        NearbyPlace.objects.filter(property_id__in=property_ids).values_list(
+            "property_id", flat=True
+        )
+    )
+    existing.update(
+        NearbyFetch.objects.filter(property_id__in=property_ids, status="empty").values_list(
+            "property_id", flat=True
+        )
     )
     return [(pid, coords) for pid, coords in candidates if pid not in existing]
 

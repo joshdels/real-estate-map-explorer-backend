@@ -113,3 +113,31 @@ class NearbyPlace(gis_models.Model):
 
     def __str__(self):
         return f"{self.name} near {self.property_id}"
+
+
+class NearbyFetch(gis_models.Model):
+    """Durable state for one listing's 1.5 km OpenStreetMap cache build."""
+
+    STATUS_CHOICES = (
+        ("pending", "Pending"),
+        ("ready", "Ready"),
+        ("empty", "Empty"),
+        ("failed", "Failed"),
+    )
+
+    property_id = models.CharField(max_length=120, unique=True)
+    center = gis_models.PointField(srid=4326)
+    radius_m = models.PositiveIntegerField(default=1500)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="pending")
+    attempts = models.PositiveIntegerField(default=0)
+    retry_after = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "nearby fetch"
+        verbose_name_plural = "nearby fetches"
+        ordering = ("property_id",)
+
+    def __str__(self):
+        return f"Nearby fetch {self.property_id}: {self.status}"

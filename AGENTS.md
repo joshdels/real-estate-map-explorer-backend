@@ -14,6 +14,12 @@
 - `apps/datasets/` owns the whole-dataset API, the PostGIS lot and route geometry, and the Celery task (`tasks.py`) that builds route lines in the background.
 - `static/` contains shared frontend assets.
 
+Each folder has its own `AGENTS.md` with local invariants — read it before
+changing code there: `config/AGENTS.md`, `apps/AGENTS.md`,
+`apps/accounts/AGENTS.md`, `apps/datasets/AGENTS.md`,
+`apps/media_uploads/AGENTS.md`, and `core/AGENTS.md`. `docs/ARCHITECTURE.md` maps
+the whole system and `docs/FRONTEND.md` covers the Next.js integration.
+
 ## Rules
 
 - Keep views thin and put validation close to serializers and models.

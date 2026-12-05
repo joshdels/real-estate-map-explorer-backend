@@ -26,7 +26,9 @@ prerequisites, and frontend wiring are in [docs/INSTALLATION.md](docs/INSTALLATI
 
 | Doc | What it covers |
 | --- | --- |
+| [Architecture](docs/ARCHITECTURE.md) | System shape, project layout, data flow, and conventions. |
 | [Installation](docs/INSTALLATION.md) | Local setup, prerequisites, seeding, frontend connection, Celery. |
+| [Frontend integration](docs/FRONTEND.md) | Connecting the Next.js app: cookie auth, CORS, every endpoint with examples. |
 | [Configuration](docs/CONFIGURATION.md) | Every environment variable and settings module. |
 | [API reference](docs/API.md) | Endpoints, the dataset contract, and auth paths. |
 | [Migration plan](docs/MIGRATION.md) | Blob → normalized stages and the dataset write rules. |
@@ -34,6 +36,22 @@ prerequisites, and frontend wiring are in [docs/INSTALLATION.md](docs/INSTALLATI
 
 Interactive API docs run with the server: Swagger at `/api/docs/`, ReDoc at
 `/api/redoc/`, OpenAPI schema at `/api/schema/`.
+
+## Repository map
+
+Each folder carries an `AGENTS.md` with its invariants — read a folder's guide
+before changing code in it.
+
+```
+config/              Django settings, URLs, Celery app        → config/AGENTS.md
+apps/                Django applications                       → apps/AGENTS.md
+  accounts/          Users, roles, cookie-JWT auth            → apps/accounts/AGENTS.md
+  datasets/          Blob API, PostGIS geometry, nearby places → apps/datasets/AGENTS.md
+  media_uploads/     Authenticated image uploads              → apps/media_uploads/AGENTS.md
+core/                Shared templates (not a Django app)      → core/AGENTS.md
+docs/                This documentation set
+static/              Shared frontend assets
+```
 
 ## Commands
 

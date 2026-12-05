@@ -16,6 +16,9 @@ the login endpoints.
 
 ## Frontend connection
 
+For the full consumption guide — cookie auth, CSRF, and every endpoint with
+`fetch` examples — see [FRONTEND.md](FRONTEND.md).
+
 The frontend repository is expected at the sibling path
 `../real-estate-map-explorer`. Set this in its local environment:
 

@@ -6,7 +6,7 @@ from rest_framework.test import APITestCase
 
 from . import nearby
 from .geometry import polygon_from_points, sync_lot_geometries, sync_route_geometries
-from .models import AppDataset, LotGeometry, NearbyPlace, RouteGeometry
+from .models import AppDataset, LotGeometry, NearbyFetch, NearbyPlace, RouteGeometry
 
 VALID_DATASET = {"properties": [], "providers": [], "groups": [], "reviews": []}
 
@@ -288,8 +288,9 @@ class NearbyPlacesTests(APITestCase):
         self.assertEqual(place.point.srid, 4326)
         # Stored as (lng, lat); served back to the map as [lat, lng].
         self.assertAlmostEqual(place.point.x, 122.001)
+        self.assertEqual(NearbyFetch.objects.get(property_id="lot-a").status, "ready")
 
-    @patch.object(nearby, "fetch_overpass_elements", return_value=[])
+    @patch.object(nearby, "fetch_overpass_elements", return_value=None)
     def test_failed_lookup_keeps_existing_rows(self, _mock):
         NearbyPlace.objects.create(
             property_id="lot-a",
@@ -300,6 +301,7 @@ class NearbyPlacesTests(APITestCase):
         )
         self.assertEqual(nearby.sync_property_nearby("lot-a", [10.0, 122.0]), 0)
         self.assertTrue(NearbyPlace.objects.filter(external_id="osm-9").exists())
+        self.assertEqual(NearbyFetch.objects.get(property_id="lot-a").status, "failed")
 
     @patch.object(nearby, "fetch_overpass_elements", return_value=OVERPASS_ELEMENTS)
     def test_sync_missing_only_fills_listings_without_places(self, mock_fetch):
@@ -309,17 +311,41 @@ class NearbyPlacesTests(APITestCase):
         nearby.sync_missing_nearby(self.dataset.payload)
         self.assertEqual(mock_fetch.call_count, 1)
 
-    def test_endpoint_never_fetches_live_on_read(self):
-        # The read path must stay fast: it never calls Overpass. With nothing
-        # pre-built it reports pending (and in eager mode, with no worker, it
-        # does not even enqueue a fetch) rather than blocking the response.
-        with patch.object(nearby, "fetch_overpass_elements") as mock_fetch:
-            response = self.client.get(self.nearby_url)
+    @patch("apps.datasets.views.build_nearby_for_property.delay")
+    def test_endpoint_enqueues_once_while_pending(self, mock_delay):
+        # Repeated reads share one durable pending job instead of enqueueing an
+        # unbounded series of identical Overpass requests.
+        response = self.client.get(self.nearby_url)
+        repeated = self.client.get(self.nearby_url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["source"], "pending")
         self.assertEqual(response.json()["places"], [])
-        mock_fetch.assert_not_called()
+        self.assertEqual(repeated.json()["source"], "pending")
+        mock_delay.assert_called_once()
         self.assertEqual(NearbyPlace.objects.filter(property_id="lot-a").count(), 0)
+
+    @patch.object(nearby, "fetch_overpass_elements", return_value=[])
+    def test_empty_result_is_persisted_and_does_not_loop(self, _mock):
+        first = self.client.get(self.nearby_url)
+        second = self.client.get(self.nearby_url)
+
+        self.assertEqual(first.json()["source"], "empty")
+        self.assertEqual(second.json()["source"], "empty")
+        self.assertEqual(NearbyFetch.objects.get(property_id="lot-a").attempts, 1)
+
+    @patch.object(nearby, "fetch_overpass_elements", return_value=OVERPASS_ELEMENTS)
+    def test_explicit_refresh_retries_an_empty_cache(self, mock_fetch):
+        NearbyFetch.objects.create(
+            property_id="lot-a",
+            center="POINT(122 10)",
+            status="empty",
+        )
+
+        response = self.client.get(f"{self.nearby_url}?refresh=1")
+
+        self.assertEqual(response.json()["source"], "osm")
+        self.assertEqual(len(response.json()["places"]), 2)
+        mock_fetch.assert_called_once()
 
     def test_endpoint_reports_empty_for_unknown_listing(self):
         response = self.client.get(
