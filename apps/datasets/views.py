@@ -1,5 +1,6 @@
 import json
 
+from django.conf import settings
 from django.core.serializers import serialize
 from django.http import Http404, HttpResponse
 from drf_spectacular.utils import extend_schema
@@ -133,10 +134,12 @@ class PropertyNearbyView(APIView):
     """Publicly serves a listing's stored nearby places.
 
     The map reads neighbourhood amenities from here instead of calling
-    OpenStreetMap live. If a listing has no places stored yet, this enqueues a
-    background fetch and responds with ``source: "pending"`` so the client can
-    retry shortly; once stored, every later request is served straight from the
-    database.
+    OpenStreetMap live. The read path never fetches live, so it always returns
+    fast: places are pre-built by ``backfill_nearby`` (run by ``make
+    seed-local``) and filled for new listings on save. If a listing still has no
+    places stored, a real worker gets a background fetch queued and the response
+    reports ``source: "pending"``; in local eager mode there is no worker, so it
+    simply reports pending and the pre-build is expected to have covered it.
     """
 
     permission_classes = [AllowAny]
@@ -189,13 +192,12 @@ class PropertyNearbyView(APIView):
         if coordinates is None:
             return Response({"places": [], "source": "empty"})
 
-        result = build_nearby_for_property.delay(property_id, coordinates)
-        # In eager mode (local/tests) the task has already run synchronously, so
-        # the places are stored now: return them immediately instead of making
-        # the client poll. With a real worker the task is still queued, so fall
-        # through to "pending".
-        if getattr(result, "ready", None) and result.ready():
-            places = list(NearbyPlace.objects.filter(property_id=property_id))
-            if places:
-                return Response({"places": self._serialize(places), "source": "osm"})
+        # Never fetch live on the read path: a live Overpass call blocks the
+        # response for seconds and is the main cause of slow first clicks. With
+        # a real worker we queue a background fetch so a later request finds the
+        # places stored. In eager mode (local/tests) there is no worker and an
+        # inline fetch here would block, so we skip it: the pre-build
+        # (``make backfill-nearby``) is responsible for covering every listing.
+        if not getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
+            build_nearby_for_property.delay(property_id, coordinates)
         return Response({"places": [], "source": "pending"})

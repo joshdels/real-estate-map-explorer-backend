@@ -29,8 +29,9 @@ OVERPASS_ENDPOINTS = (
     "https://overpass.kumi.systems/api/interpreter",
 )
 OVERPASS_TIMEOUT_S = 25
-# Search radius and per-category cap, matching the old frontend behaviour.
-RADIUS_M = 2500
+# Search radius and per-category cap. 2 km keeps nearby places genuinely close
+# to the lot; the per-category cap keeps dense urban results manageable.
+RADIUS_M = 2000
 PER_CATEGORY = 6
 
 CATEGORIES = ("school", "transport", "dining", "cafe", "groceries", "health", "finance")

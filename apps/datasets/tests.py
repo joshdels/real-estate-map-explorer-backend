@@ -309,16 +309,17 @@ class NearbyPlacesTests(APITestCase):
         nearby.sync_missing_nearby(self.dataset.payload)
         self.assertEqual(mock_fetch.call_count, 1)
 
-    def test_endpoint_serves_places_immediately_in_eager_mode(self):
-        with patch.object(nearby, "fetch_overpass_elements", return_value=OVERPASS_ELEMENTS):
+    def test_endpoint_never_fetches_live_on_read(self):
+        # The read path must stay fast: it never calls Overpass. With nothing
+        # pre-built it reports pending (and in eager mode, with no worker, it
+        # does not even enqueue a fetch) rather than blocking the response.
+        with patch.object(nearby, "fetch_overpass_elements") as mock_fetch:
             response = self.client.get(self.nearby_url)
         self.assertEqual(response.status_code, 200)
-        # Nothing is stored yet, so the view triggers a background fetch. In eager
-        # mode that fetch runs inline, so the first request already serves the
-        # freshly stored places instead of making the client poll.
-        self.assertEqual(response.json()["source"], "osm")
-        self.assertEqual(len(response.json()["places"]), 2)
-        self.assertEqual(NearbyPlace.objects.filter(property_id="lot-a").count(), 2)
+        self.assertEqual(response.json()["source"], "pending")
+        self.assertEqual(response.json()["places"], [])
+        mock_fetch.assert_not_called()
+        self.assertEqual(NearbyPlace.objects.filter(property_id="lot-a").count(), 0)
 
     def test_endpoint_reports_empty_for_unknown_listing(self):
         response = self.client.get(
