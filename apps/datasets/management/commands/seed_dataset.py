@@ -9,7 +9,7 @@ from apps.datasets.serializers import validate_dataset_payload
 
 
 class Command(BaseCommand):
-    help = "Seed or replace the singleton dataset from an Open Lot Plans data.json file."
+    help = "Seed or replace the singleton dataset from a Smart Property Solutions data.json file."
 
     def add_arguments(self, parser):
         parser.add_argument("path", type=Path)

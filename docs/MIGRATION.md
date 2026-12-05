@@ -56,10 +56,9 @@ coordinates, and at least three polygon points.
 ### Geometry side effects
 
 On every dataset save, listing polygons are mirrored into the PostGIS
-`datasets_lotgeometry` table (one real `Polygon` per listing, SRID 4326). After a
-write, a Celery task (`datasets.build_route_geometries`) builds the
-property-to-destination route lines into `datasets_routegeometry` in the
-background, so the write returns immediately. These are read back as GeoJSON:
+`datasets_lotgeometry` table (one real `Polygon` per listing, SRID 4326). In the
+same request, `build_route_geometries` rebuilds the property-to-destination route
+lines into `datasets_routegeometry` synchronously. These are read back as GeoJSON:
 
 - `GET /api/v1/lots.geojson` — all stored lot boundaries.
 - `GET /api/v1/routes.geojson` — all stored route lines.

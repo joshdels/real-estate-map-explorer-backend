@@ -1,7 +1,7 @@
 [project]
 name = "real-estate-map-backend"
 version = "0.1.0"
-description = "Django REST API for Open Lot Plans"
+description = "Django REST API for Smart Property Solutions"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -13,10 +13,10 @@ dependencies = [
     "djangorestframework-simplejwt>=5.5,<6.0",
     "drf-spectacular>=0.29,<1.0",
     "django-storages[s3]>=1.14,<2.0",
+    "gunicorn>=23.0,<24.0",
     "pillow>=11.0,<13.0",
     "psycopg[binary]>=3.2,<4.0",
-    "celery>=5.4,<6.0",
-    "redis>=6.1,<7",
+    "whitenoise>=6.9,<7.0",
     "packaging>=24",
 ]
 

@@ -38,6 +38,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -90,24 +91,44 @@ TIME_ZONE = "Asia/Manila"
 USE_I18N = True
 USE_TZ = True
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
-AWS_STORAGE_BUCKET_NAME = os.getenv("AWS_STORAGE_BUCKET_NAME", "")
-if AWS_STORAGE_BUCKET_NAME:
-    AWS_S3_REGION_NAME = os.getenv("AWS_S3_REGION_NAME", "ap-southeast-1")
-    AWS_S3_CUSTOM_DOMAIN = os.getenv("AWS_S3_CUSTOM_DOMAIN", "") or None
-    # Set AWS_S3_ENDPOINT_URL to point the S3 backend at an S3-compatible
-    # provider such as Backblaze B2 (e.g. https://s3.us-west-004.backblazeb2.com).
-    # Leave it unset for AWS S3.
-    AWS_S3_ENDPOINT_URL = os.getenv("AWS_S3_ENDPOINT_URL", "") or None
+# Media storage: Backblaze B2 (S3-compatible) in production, local disk otherwise.
+# Set B2_BUCKET_NAME to switch uploads to B2. The bucket and its region come from
+# the environment (no hardcoded region) — the S3 endpoint is derived from the
+# region (e.g. us-east-005 -> https://s3.us-east-005.backblazeb2.com); set
+# B2_ENDPOINT_URL only to override it (e.g. another S3-compatible provider).
+# Credentials are the B2 keyID / applicationKey. These map onto the AWS_S3_*
+# setting names django-storages/boto3 read internally; they do not imply Amazon S3.
+B2_BUCKET_NAME = os.getenv("B2_BUCKET_NAME", "")
+B2_REGION = os.getenv("B2_REGION", "")
+AWS_STORAGE_BUCKET_NAME = B2_BUCKET_NAME
+if B2_BUCKET_NAME:
+    AWS_S3_REGION_NAME = B2_REGION
+    AWS_S3_ENDPOINT_URL = (
+        os.getenv("B2_ENDPOINT_URL", "") or f"https://s3.{B2_REGION}.backblazeb2.com"
+    )
+    AWS_S3_CUSTOM_DOMAIN = os.getenv("B2_CUSTOM_DOMAIN", "") or None
+    AWS_ACCESS_KEY_ID = os.getenv("B2_KEY_ID", "")
+    AWS_SECRET_ACCESS_KEY = os.getenv("B2_APPLICATION_KEY", "")
     AWS_QUERYSTRING_AUTH = False
     AWS_DEFAULT_ACL = None
     AWS_S3_FILE_OVERWRITE = False
     STORAGES = {
         "default": {"BACKEND": "storages.backends.s3.S3Storage"},
-        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+        "staticfiles": {
+            "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"
+        },
+    }
+else:
+    STORAGES = {
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {
+            "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"
+        },
     }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -116,7 +137,7 @@ SITE_ID = 1
 ACCOUNT_USER_MODEL_USERNAME_FIELD = None
 ACCOUNT_LOGIN_METHODS = {"email"}
 ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*", "password2*"]
-ACCOUNT_EMAIL_VERIFICATION = "mandatory"
+ACCOUNT_EMAIL_VERIFICATION = os.getenv("ACCOUNT_EMAIL_VERIFICATION", "mandatory")
 ENABLE_SOCIAL_AUTH = os.getenv("ENABLE_SOCIAL_AUTH", "false").lower() == "true"
 
 REST_FRAMEWORK = {
@@ -125,9 +146,9 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 SPECTACULAR_SETTINGS = {
-    "TITLE": "Open Lot Plans API",
+    "TITLE": "Smart Property Solutions API",
     "DESCRIPTION": (
-        "Django REST API used by the Open Lot Plans Next.js application. "
+        "Django REST API used by the Smart Property Solutions Next.js application. "
         "The dataset endpoint is the temporary whole-dataset contract used during migration."
     ),
     "VERSION": "1.0.0",
@@ -153,17 +174,10 @@ REST_AUTH = {
     "USER_DETAILS_SERIALIZER": "apps.accounts.serializers.UserSerializer",
 }
 
-# Celery runs route-geometry building in the background so dataset writes return
-# immediately. The broker defaults to local Redis; override with CELERY_BROKER_URL.
-# Local settings and tests set CELERY_TASK_ALWAYS_EAGER so no broker is needed.
-CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
-CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", "") or None
-CELERY_TASK_ALWAYS_EAGER = os.getenv("CELERY_TASK_ALWAYS_EAGER", "false").lower() == "true"
-CELERY_TASK_EAGER_PROPAGATES = True
-CELERY_ACCEPT_CONTENT = ["json"]
-CELERY_TASK_SERIALIZER = "json"
-CELERY_RESULT_SERIALIZER = "json"
-CELERY_TIMEZONE = TIME_ZONE
+# Keep CSRF/session cookies aligned with the JWT cookies. Cross-site frontends
+# (for example Vercel + Render) require None; same-site custom subdomains can use Lax.
+CSRF_COOKIE_SAMESITE = os.getenv("JWT_AUTH_SAMESITE", "Lax")
+SESSION_COOKIE_SAMESITE = os.getenv("JWT_AUTH_SAMESITE", "Lax")
 
 CORS_ALLOWED_ORIGINS = [
     item for item in os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:3000").split(",") if item

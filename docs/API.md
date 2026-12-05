@@ -78,11 +78,11 @@ finance) stored for a listing, so the map never calls OpenStreetMap live:
 }
 ```
 
-If a listing has no places stored yet, the response is `{"places": [],
-"source": "pending"}` and a background Celery task
-(`datasets.build_nearby_places`) fetches them from the Overpass API; retry
-shortly and they will be served from the database. Places are also warmed
-automatically after every dataset `PUT`, and the whole set can be (re)built with
+If a listing has no places stored yet, the first request fetches them from the
+Overpass API inline and returns them in the same response (`"source": "osm"`, or
+`"empty"` / `"error"` when nothing is found or the lookup fails); later reads are
+served from the database. Places are also warmed automatically after every
+dataset `PUT`, and the whole set can be (re)built with
 `make backfill-nearby` (add `--force` via `manage.py backfill_nearby --force` to
 refresh listings that already have data). Only the listing's coordinates are ever
 sent to OpenStreetMap.

@@ -2,7 +2,7 @@
 
 The heart of the backend. Owns the temporary whole-dataset API, the normalized
 PostGIS geometry derived from it, the OpenStreetMap "nearby places" cache, and the
-Celery tasks that build both in the background. Read the root
+synchronous builders that rebuild both on the write path. Read the root
 [AGENTS.md](../../AGENTS.md) and [apps/AGENTS.md](../AGENTS.md) first.
 
 ## Layout
@@ -15,7 +15,7 @@ Celery tasks that build both in the background. Read the root
 | `views.py` | `DatasetView` (GET/PUT), `LotGeometryGeoJSONView`, `RouteGeometryGeoJSONView`, `PropertyNearbyView`. |
 | `geometry.py` | Blob polygons/routes → PostGIS `LotGeometry` / `RouteGeometry`. Coordinate conversion lives here. |
 | `nearby.py` | Overpass fetch + classify + store into `NearbyPlace`. Mirrors the old frontend `src/lib/nearby.ts`. |
-| `tasks.py` | Celery tasks: `build_route_geometries`, `build_nearby_places`, `build_nearby_for_property`. |
+| `tasks.py` | Synchronous builders: `build_route_geometries`, `build_nearby_places`, `build_nearby_for_property`. |
 | `management/commands/` | `seed_dataset` (load the demo blob), `backfill_nearby` (warm/refresh all listings). |
 | `urls.py` | `dataset`, `lots.geojson`, `routes.geojson`, `properties/<id>/nearby`. |
 
@@ -38,9 +38,11 @@ round.
 1. A `PUT /api/v1/dataset` validates and saves the blob (`AppDataset.payload`).
 2. In the same request, `sync_lot_geometries` mirrors every listing polygon into
    `LotGeometry` **synchronously** (so a save never leaves boundaries stale).
-3. `build_route_geometries.delay(...)` and `build_nearby_places.delay(...)` run
-   **in the background** so the write returns immediately and never blocks on
-   route math or the external Overpass call.
+3. In the same request, `build_route_geometries(...)` and `build_nearby_places(...)`
+   rebuild the route lines and warm nearby places **synchronously**. At current
+   scale this is cheap enough to run on the write path, so there is no broker or
+   worker. A dataset `PUT` that adds listings does block on the Overpass fetch for
+   those listings — acceptable while traffic and geoprocessing stay low.
 
 Because geometry and nearby data are derived, a failed or empty rebuild must leave
 existing rows intact rather than wipe them (see `sync_property_nearby`).
@@ -68,19 +70,18 @@ existing rows intact rather than wipe them (see `sync_property_nearby`).
 ## Nearby places flow
 
 - `GET …/nearby` returns stored rows with `source: "osm"`. With none stored, it
-  enqueues `build_nearby_for_property` and returns `source: "pending"` (the client
-  retries), or `source: "empty"` when the listing has no coordinates.
-- In eager mode (local/tests, `CELERY_TASK_ALWAYS_EAGER`) the task runs inline, so
-  the view returns the freshly stored places instead of making the client poll.
+  fetches from OpenStreetMap inline and returns the freshly stored places (or
+  `source: "empty"` when the listing has no coordinates or Overpass finds
+  nothing, `source: "error"` on a transient failure). The `source: "pending"`
+  response remains as a fallback but is not reached on the normal path.
 - `make backfill-nearby` warms every listing; `manage.py backfill_nearby --force`
   refreshes listings that already have data.
 
-## Celery
+## Builders (`tasks.py`)
 
-Tasks are defined here and registered via the app in `config/celery.py`. The
-broker defaults to local Redis (`CELERY_BROKER_URL`). Run a worker with
-`celery -A config worker -l info`. Local settings and tests set
-`CELERY_TASK_ALWAYS_EAGER=true`, so no broker or worker is needed to develop.
+The three builders are plain synchronous functions, not queued tasks — the views
+call them directly. If write latency ever becomes a problem, these are the units
+of work to move back onto a queue (the Celery wiring is in git history).
 
 ## Tests
 

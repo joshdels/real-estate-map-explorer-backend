@@ -12,7 +12,7 @@ see [CONFIGURATION.md](CONFIGURATION.md).
 The WSGI and ASGI entrypoints default to `config.settings.prod`, which:
 
 - refuses to start unless `DJANGO_SECRET_KEY` is set (not the local default);
-- refuses to start unless `AWS_STORAGE_BUCKET_NAME` is set;
+- refuses to start unless `B2_BUCKET_NAME` is set;
 - trusts `X-Forwarded-Proto` for HTTPS behind a proxy;
 - sets `SESSION_COOKIE_SECURE` and `CSRF_COOKIE_SECURE`.
 
@@ -21,8 +21,8 @@ The WSGI and ASGI entrypoints default to `config.settings.prod`, which:
 ## Host requirements
 
 - PostgreSQL with the **PostGIS** extension.
-- **GDAL** and **GEOS** available on the host (GeoDjango links against them).
-- Redis, reachable at `CELERY_BROKER_URL`, for the background worker.
+- **GDAL** and **GEOS** available on the host (GeoDjango links against them). The
+  production `Dockerfile` already installs them.
 - A Backblaze B2 bucket (S3-compatible) whose public media URLs buyers can read.
 
 ## Required environment
@@ -37,13 +37,23 @@ CORS_ALLOWED_ORIGINS=https://example.com
 CSRF_TRUSTED_ORIGINS=https://example.com
 JWT_AUTH_SECURE=true
 JWT_AUTH_SAMESITE=Lax
-AWS_STORAGE_BUCKET_NAME=smart-property-solutions-media
-AWS_S3_REGION_NAME=us-west-004
-AWS_S3_ENDPOINT_URL=https://s3.us-west-004.backblazeb2.com
-AWS_ACCESS_KEY_ID=<B2 keyID>
-AWS_SECRET_ACCESS_KEY=<B2 applicationKey>
-CELERY_BROKER_URL=redis://redis-host:6379/0
+ACCOUNT_EMAIL_VERIFICATION=none
+B2_BUCKET_NAME=smart-property-solutions-media
+B2_REGION=us-west-004
+B2_KEY_ID=<B2 keyID>
+B2_APPLICATION_KEY=<B2 applicationKey>
 ```
+
+Route and nearby-place work runs synchronously in the web request, so a single
+web service is all that is needed — no broker, no worker. A dataset `PUT` that
+adds listings is correspondingly slower because it blocks on that work, which is
+acceptable at current low traffic. Note that free Render blocks standard SMTP
+ports; the example disables mandatory email verification until an HTTP-based
+transactional email provider is integrated.
+
+The container startup script loads production variables from
+`/etc/secrets/.env.prod` (a Render secret file) or `/app/.env.prod`. Never commit
+the real file; copy `.env.prod.example` and store its contents as a secret file.
 
 Media is stored in **Backblaze B2** via its S3-compatible API — see
 [Media](#media) below.
@@ -70,39 +80,33 @@ database role needs permission to create extensions (or enable PostGIS first).
 Web (WSGI) — any WSGI server, e.g. gunicorn:
 
 ```bash
-uv run gunicorn config.wsgi:application --bind 0.0.0.0:8000
+.docker/start-production.sh
 ```
 
-Background worker (required for route geometry):
-
-```bash
-uv run celery -A config worker -l info
-```
-
-Without a worker, set `CELERY_TASK_ALWAYS_EAGER=true` to run route-building
-inline on the request path — simpler, but it blocks the dataset write.
+`.docker/start-production.sh` runs migrations, collects static files, and then serves
+the app with gunicorn. Route and nearby-place building happens inside the web
+process on each dataset write, so no separate worker command is needed.
 
 ## Media
 
 Uploaded property images are stored in **Backblaze B2** through django-storages'
-S3-compatible backend (enabled once `AWS_STORAGE_BUCKET_NAME` is set). The
-`AWS_*` variable names are what the backend and boto3 expect — they do not imply
-AWS. Static files use Django's static files storage, so run `collectstatic` and
-serve `STATIC_ROOT` from your web server or CDN.
+S3-compatible backend (enabled once `B2_BUCKET_NAME` is set). The `B2_*`
+variables map onto the `AWS_S3_*` setting names the backend reads internally;
+they do not imply Amazon S3. Static files use WhiteNoise, so `collectstatic` runs
+at container start and the app serves `STATIC_ROOT` itself.
 
 ```dotenv
-AWS_STORAGE_BUCKET_NAME=smart-property-solutions-media
-AWS_S3_REGION_NAME=us-west-004
-AWS_S3_ENDPOINT_URL=https://s3.us-west-004.backblazeb2.com
-AWS_ACCESS_KEY_ID=<B2 keyID>
-AWS_SECRET_ACCESS_KEY=<B2 applicationKey>
+B2_BUCKET_NAME=smart-property-solutions-media
+B2_REGION=us-west-004
+B2_KEY_ID=<B2 keyID>
+B2_APPLICATION_KEY=<B2 applicationKey>
 ```
 
-Use the region and endpoint shown for your bucket in the Backblaze console (the
-`004` above is only an example), and create the application key scoped to that
-bucket. To serve media over a CDN or the B2 friendly URL, set
-`AWS_S3_CUSTOM_DOMAIN`. (Clearing `AWS_S3_ENDPOINT_URL` would target AWS S3
-instead.)
+Use the region shown for your bucket in the Backblaze console (the `004` above is
+only an example); the S3 endpoint `https://s3.<region>.backblazeb2.com` is derived
+from it automatically. Create the application key scoped to that bucket. To serve
+media over a CDN or the B2 friendly URL, set `B2_CUSTOM_DOMAIN`; to point at a
+different S3-compatible endpoint, set `B2_ENDPOINT_URL`.
 
 ## Security checklist
 

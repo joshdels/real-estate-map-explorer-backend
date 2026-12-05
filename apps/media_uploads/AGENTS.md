@@ -32,8 +32,8 @@ The frontend stores that `url` on the listing in the dataset blob.
 - Filenames are randomized (`uuid4().hex` + the original suffix) under
   `property-media/`; never trust or reuse the client's filename, and never
   overwrite by name.
-- Storage is pluggable: local `MEDIA_ROOT` in development, S3-compatible object
-  storage in production when `AWS_STORAGE_BUCKET_NAME` is set (see
+- Storage is pluggable: local `MEDIA_ROOT` in development, Backblaze B2
+  (S3-compatible) in production when `B2_BUCKET_NAME` is set (see
   `config/settings/base.py`). Use `default_storage` so both paths work unchanged.
 - Validate type/size in the serializer, not the view. If you add constraints
   (max size, allowed content types), put them there and add a test.

@@ -1,4 +1,4 @@
-# Open Lot Plans Backend
+# Smart Property Solutions Backend
 
 ## Stack
 
@@ -7,11 +7,11 @@
 
 ## Architecture
 
-- `config/` contains Django configuration only, including `config/celery.py` (the Celery app) wired in `config/__init__.py`.
+- `config/` contains Django configuration only: settings, URL root, and WSGI/ASGI entrypoints.
 - `core/` contains shared templates and project resources. It is not a Django app.
 - Every Django application belongs under `apps/`.
 - `apps/accounts/` owns the user model, profiles, roles, and authentication endpoints.
-- `apps/datasets/` owns the whole-dataset API, the PostGIS lot and route geometry, and the Celery task (`tasks.py`) that builds route lines in the background.
+- `apps/datasets/` owns the whole-dataset API, the PostGIS lot and route geometry, and the derived-data builders (`tasks.py`) that rebuild route lines and nearby places synchronously on the write path.
 - `static/` contains shared frontend assets.
 
 Each folder has its own `AGENTS.md` with local invariants — read it before

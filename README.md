@@ -5,7 +5,7 @@ the single source of truth: data lives in **PostgreSQL + PostGIS** and is served
 through a temporary whole-dataset JSON contract while the domain is normalized
 into tables. There is no Supabase — the stack is Django + PostGIS only.
 
-- **Stack:** Python 3.12 · Django 5.2 · DRF · PostgreSQL/PostGIS · Celery · uv · Ruff
+- **Stack:** Python 3.12 · Django 5.2 · DRF · PostgreSQL/PostGIS · uv · Ruff
 - **Auth:** email/password via `django-allauth` + `dj-rest-auth`, with JWT in
   HTTP-only cookies. Google/Facebook login ships but is parked.
 
@@ -27,7 +27,7 @@ prerequisites, and frontend wiring are in [docs/INSTALLATION.md](docs/INSTALLATI
 | Doc | What it covers |
 | --- | --- |
 | [Architecture](docs/ARCHITECTURE.md) | System shape, project layout, data flow, and conventions. |
-| [Installation](docs/INSTALLATION.md) | Local setup, prerequisites, seeding, frontend connection, Celery. |
+| [Installation](docs/INSTALLATION.md) | Local setup, prerequisites, seeding, frontend connection. |
 | [Frontend integration](docs/FRONTEND.md) | Connecting the Next.js app: cookie auth, CORS, every endpoint with examples. |
 | [Configuration](docs/CONFIGURATION.md) | Every environment variable and settings module. |
 | [API reference](docs/API.md) | Endpoints, the dataset contract, and auth paths. |
@@ -43,7 +43,7 @@ Each folder carries an `AGENTS.md` with its invariants — read a folder's guide
 before changing code in it.
 
 ```
-config/              Django settings, URLs, Celery app        → config/AGENTS.md
+config/              Django settings, URLs                    → config/AGENTS.md
 apps/                Django applications                       → apps/AGENTS.md
   accounts/          Users, roles, cookie-JWT auth            → apps/accounts/AGENTS.md
   datasets/          Blob API, PostGIS geometry, nearby places → apps/datasets/AGENTS.md

@@ -41,9 +41,8 @@ class RouteGeometry(gis_models.Model):
     """Normalized PostGIS line for a saved property-to-destination route.
 
     The dataset blob keeps the lightweight route link (``propertyId`` and
-    ``destinationId``); the heavier line geometry is built in the background by
-    a Celery task and stored here, so a dataset write never blocks on it. The
-    line is served to the map as GeoJSON.
+    ``destinationId``); the heavier line geometry is rebuilt from the blob on the
+    write path and stored here. The line is served to the map as GeoJSON.
     """
 
     property_id = models.CharField(max_length=120)
@@ -72,8 +71,8 @@ class NearbyPlace(gis_models.Model):
     """A neighbourhood amenity near a listing, discovered from OpenStreetMap.
 
     The frontend used to query the Overpass API live on every lot view, which
-    was slow. Instead a Celery task fetches the nearby places once per listing
-    and stores them here, so the map reads them instantly from the backend. Rows
+    was slow. Instead the backend fetches the nearby places once per listing and
+    stores them here, so the map reads them instantly from the backend. Rows
     are keyed by ``(property_id, external_id)`` so repeated syncs upsert in place.
     """
 

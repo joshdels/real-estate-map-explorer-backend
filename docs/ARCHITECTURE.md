@@ -14,9 +14,9 @@ Next.js frontend (:3000)                Django backend (:8000)
                                              ├── apps.datasets      blob + PostGIS + nearby
                                              └── apps.media_uploads image uploads
                                              │
-                             ┌───────────────┼────────────────┐
-                        PostgreSQL        Celery worker     Object storage
-                        + PostGIS       (Redis broker)     (local / S3)
+                             ┌───────────────┴────────────────┐
+                        PostgreSQL                        Object storage
+                        + PostGIS                          (local / S3)
                                              │
                                              └── Overpass API (OpenStreetMap)
 ```
@@ -28,9 +28,9 @@ lives in PostgreSQL + PostGIS and is served through DRF.
 
 | Path | Contents | Guide |
 | --- | --- | --- |
-| `config/` | Django settings, URL root, Celery app. No business logic. | [config/AGENTS.md](../config/AGENTS.md) |
+| `config/` | Django settings, URL root. No business logic. | [config/AGENTS.md](../config/AGENTS.md) |
 | `apps/accounts/` | Custom user model, roles, provider assignment, auth endpoints. | [apps/accounts/AGENTS.md](../apps/accounts/AGENTS.md) |
-| `apps/datasets/` | Blob dataset API, PostGIS geometry, nearby places, Celery tasks. | [apps/datasets/AGENTS.md](../apps/datasets/AGENTS.md) |
+| `apps/datasets/` | Blob dataset API, PostGIS geometry, nearby places, derived-data builders. | [apps/datasets/AGENTS.md](../apps/datasets/AGENTS.md) |
 | `apps/media_uploads/` | Authenticated property image uploads. | [apps/media_uploads/AGENTS.md](../apps/media_uploads/AGENTS.md) |
 | `core/` | Shared templates and resources. **Not** a Django app. | [core/AGENTS.md](../core/AGENTS.md) |
 | `static/` | Shared frontend assets served by Django. | — |
@@ -57,8 +57,8 @@ A `PUT /api/v1/dataset` is the one heavy write:
    the caller's own provider records.
 4. **Persist** — the blob is saved; `sync_lot_geometries` mirrors boundaries into
    PostGIS **synchronously**.
-5. **Defer** — route lines and nearby places are rebuilt in **background Celery
-   tasks**, so the write returns immediately.
+5. **Rebuild** — route lines and nearby places are rebuilt **synchronously** in
+   the same request, so a save never leaves derived data stale.
 
 ## The two data layers
 
@@ -91,21 +91,22 @@ in HTTP-only cookies (`open_lot_access`, `open_lot_refresh`); the access token i
 deliberately 60 minutes so long-lived map sessions do not silently fail writes.
 Google/Facebook login is implemented but parked behind `ENABLE_SOCIAL_AUTH`.
 
-## Background processing
+## Derived-data processing
 
-Celery (`config/celery.py`) runs route-geometry and nearby-place building off the
-request path. The broker is Redis (`CELERY_BROKER_URL`). Locally and in tests
-`CELERY_TASK_ALWAYS_EAGER=true` runs tasks inline, so no broker is required.
+Route-geometry and nearby-place building run **synchronously** on the dataset
+write path (`apps/datasets/tasks.py`, called from `DatasetView.put`). At current
+scale (low traffic, little geoprocessing) this is cheap enough to run inline, so
+there is no broker or background worker to operate. If write latency ever becomes
+a problem, those builders are the units of work to move back onto a queue.
 
 ## Storage
 
 Uploaded images use `default_storage`: local `MEDIA_ROOT` in development, and an
-S3-compatible bucket in production when `AWS_STORAGE_BUCKET_NAME` is set.
+a Backblaze B2 bucket in production when `B2_BUCKET_NAME` is set.
 
 ## External dependencies
 
 - **PostgreSQL + PostGIS** — spatial database (required for geometry endpoints).
-- **Redis** — Celery broker (optional locally).
 - **OpenStreetMap Overpass API** — queried server-side for nearby amenities; only
   a listing's coordinates are ever sent.
 - **Object storage** — optional S3-compatible bucket for media in production.

@@ -5,20 +5,12 @@ include .env
 export
 endif
 
-.PHONY: run worker migrate migrations seed-local backfill-nearby test lint check
+.PHONY: run migrate migrations seed-local backfill-nearby test lint check
 
-# Local development: Celery tasks run eagerly (see config/settings/local.py), so
-# no Redis or worker is needed. Route and nearby geometry is built inline.
+# Route and nearby geometry is rebuilt inline on the dataset write path, so there
+# is no broker or background worker to run.
 run:
 	uv run python manage.py runserver
-
-# Production (or to exercise the real background flow locally): run Redis as the
-# broker and this worker. Production settings do not run tasks eagerly, so a
-# worker must be running for dataset writes to build route and nearby geometry.
-#   redis-server        # start the broker (prod uses a managed Redis)
-#   make worker         # start the worker
-worker:
-	uv run celery -A config worker -l info
 
 migrate:
 	uv run python manage.py migrate

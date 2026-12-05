@@ -12,7 +12,6 @@ Local development guide for the Smart Property Solutions backend. For deploying,
 | [uv](https://docs.astral.sh/uv/) | latest | Installs dependencies and runs commands. |
 | PostgreSQL | 14+ | With the **PostGIS** extension. Required for lot/route geometry. |
 | GDAL + GEOS | system libs | Needed by GeoDjango. |
-| Redis | 5+ | Optional locally — Celery runs inline by default. |
 
 ### Installing the system libraries
 
@@ -41,8 +40,8 @@ The `make` targets load the ignored local `.env` automatically. Direct
 `uv run python manage.py ...` commands do **not**, so use the `make` targets or
 export the variables first.
 
-`manage.py` and the Celery app default to `config.settings.local`
-(`DEBUG=True`, console email backend, Celery eager).
+`manage.py` defaults to `config.settings.local`
+(`DEBUG=True`, console email backend).
 
 ## Create a PostGIS database
 
@@ -106,20 +105,10 @@ interchangeable.
 For the full consumption guide — the cookie-auth flow, CSRF, and every endpoint
 with examples — see [FRONTEND.md](FRONTEND.md).
 
-## Background tasks (Celery)
+## Derived data
 
-Route line geometry is built off the request path by the Celery task
-`datasets.build_route_geometries`. Locally, `CELERY_TASK_ALWAYS_EAGER=true` runs
-it inline, so no broker is needed. To exercise the real background flow:
-
-```bash
-# terminal 1: broker
-redis-server
-
-# terminal 2: worker (loads config.settings.local)
-CELERY_TASK_ALWAYS_EAGER=false uv run celery -A config worker -l info
-```
-
-With the worker running, a dataset `PUT` enqueues the task and returns at once;
-the worker writes `datasets_routegeometry` and the map reads it from
-`/api/v1/routes.geojson`.
+Route line geometry and nearby places are rebuilt **synchronously** on the
+dataset write path by the builders in `apps/datasets/tasks.py`, called from
+`DatasetView.put`. There is no broker or background worker to run. A dataset
+`PUT` writes `datasets_routegeometry` before it returns, and the map reads it
+from `/api/v1/routes.geojson`.

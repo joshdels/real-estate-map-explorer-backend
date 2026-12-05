@@ -11,9 +11,11 @@ wheels/
 
 # Local state and secrets
 .env
+.env.prod
 db.sqlite3
 .ruff_cache/
 .coverage
+staticfiles/
 
 # Local codebase knowledge graph
 graphify-out/

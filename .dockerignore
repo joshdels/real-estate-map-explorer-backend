@@ -1,0 +1,12 @@
+.git
+.env
+.env.prod
+.venv
+__pycache__
+*.pyc
+db.sqlite3
+media
+staticfiles
+graphify-out
+.ruff_cache
+.coverage

@@ -237,14 +237,14 @@ class RouteGeometryTests(APITestCase):
         )
         self.assertEqual(RouteGeometry.objects.count(), 0)
 
-    def test_staff_put_enqueues_route_build_and_persists(self):
+    def test_staff_put_builds_route_inline_and_persists(self):
         user = get_user_model().objects.create_user(
             "staff@example.test", "password", role="employee"
         )
         self.client.force_authenticate(user)
         response = self.client.put(self.url, dataset_with_route(), format="json")
         self.assertEqual(response.status_code, 200)
-        # CELERY_TASK_ALWAYS_EAGER runs the task inline in tests.
+        # Route geometry is rebuilt synchronously on the write path.
         self.assertTrue(RouteGeometry.objects.filter(property_id="lot-a").exists())
 
     def test_geojson_endpoint_is_public_feature_collection(self):
@@ -311,18 +311,18 @@ class NearbyPlacesTests(APITestCase):
         nearby.sync_missing_nearby(self.dataset.payload)
         self.assertEqual(mock_fetch.call_count, 1)
 
-    @patch("apps.datasets.views.build_nearby_for_property.delay")
-    def test_endpoint_enqueues_once_while_pending(self, mock_delay):
-        # Repeated reads share one durable pending job instead of enqueueing an
-        # unbounded series of identical Overpass requests.
+    @patch.object(nearby, "fetch_overpass_elements", return_value=OVERPASS_ELEMENTS)
+    def test_endpoint_fetches_inline_then_serves_from_db(self, mock_fetch):
+        # The first read fetches from Overpass inline and returns the places; a
+        # repeated read is served from the database without fetching again.
         response = self.client.get(self.nearby_url)
         repeated = self.client.get(self.nearby_url)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["source"], "pending")
-        self.assertEqual(response.json()["places"], [])
-        self.assertEqual(repeated.json()["source"], "pending")
-        mock_delay.assert_called_once()
-        self.assertEqual(NearbyPlace.objects.filter(property_id="lot-a").count(), 0)
+        self.assertEqual(response.json()["source"], "osm")
+        self.assertTrue(response.json()["places"])
+        self.assertEqual(repeated.json()["source"], "osm")
+        mock_fetch.assert_called_once()
+        self.assertTrue(NearbyPlace.objects.filter(property_id="lot-a").exists())
 
     @patch.object(nearby, "fetch_overpass_elements", return_value=[])
     def test_empty_result_is_persisted_and_does_not_loop(self, _mock):

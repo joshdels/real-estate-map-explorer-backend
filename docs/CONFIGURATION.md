@@ -9,7 +9,7 @@ Settings modules live in `config/settings/`:
 | Module | Used by | Purpose |
 | --- | --- | --- |
 | `config.settings.base` | both | Shared configuration. `DEBUG = False`. |
-| `config.settings.local` | `manage.py`, Celery | Development: `DEBUG=True`, console email, Celery eager. |
+| `config.settings.local` | `manage.py` | Development: `DEBUG=True`, console email. |
 | `config.settings.prod` | `wsgi.py`, `asgi.py` | Deployment: enforces secrets, secure cookies. |
 
 Override the active module with `DJANGO_SETTINGS_MODULE`.
@@ -39,6 +39,7 @@ tokens 7 days and rotate.
 | --- | --- | --- |
 | `JWT_AUTH_SECURE` | `false` | Set `true` in production (HTTPS-only cookies). |
 | `JWT_AUTH_SAMESITE` | `Lax` | Use same-site subdomains for the frontend and API when possible. |
+| `ACCOUNT_EMAIL_VERIFICATION` | `mandatory` | Use `none` only for an initial deployment without a transactional email provider. |
 
 ## Social login (parked)
 
@@ -51,31 +52,28 @@ Google and Facebook login code ships but its routes are disabled unless
 | `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` | — | Set both, or configure a `SocialApp` in admin — not both. |
 | `FACEBOOK_OAUTH_CLIENT_ID` / `FACEBOOK_OAUTH_CLIENT_SECRET` | — | Same as above. |
 
-## Media storage (S3)
+## Media storage (Backblaze B2)
 
 Local development stores uploads under `media/`. In production, media is stored
 in **Backblaze B2** through django-storages' S3-compatible backend (enabled once
-`AWS_STORAGE_BUCKET_NAME` is set). The `AWS_*` names are what the backend and
-boto3 expect — they do not imply AWS.
+`B2_BUCKET_NAME` is set). These `B2_*` variables map onto the `AWS_S3_*` setting
+names the backend reads internally; they do not imply Amazon S3.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `AWS_STORAGE_BUCKET_NAME` | — | **Required in production.** Presence enables S3 storage. |
-| `AWS_S3_REGION_NAME` | `ap-southeast-1` | — |
-| `AWS_S3_ENDPOINT_URL` | — | Your Backblaze B2 S3 endpoint; leave unset to target AWS S3 instead. |
-| `AWS_S3_CUSTOM_DOMAIN` | — | Optional CDN / custom domain for media URLs. |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | — | Read by boto3. For B2, use the keyID / applicationKey. |
+| `B2_BUCKET_NAME` | — | **Required in production.** Presence enables B2 storage. |
+| `B2_REGION` | — | **Required in production.** The bucket's region; also derives the endpoint. |
+| `B2_KEY_ID` / `B2_APPLICATION_KEY` | — | B2 application key credentials. |
+| `B2_ENDPOINT_URL` | derived | Defaults to `https://s3.<B2_REGION>.backblazeb2.com`. Set only to override. |
+| `B2_CUSTOM_DOMAIN` | — | Optional CDN / custom domain for media URLs. |
 
-AWS credentials come from the standard boto3 environment or instance-role chain.
-For **Backblaze B2**, set `AWS_S3_ENDPOINT_URL` to the bucket's S3 endpoint (e.g.
-`https://s3.us-west-004.backblazeb2.com`) and use a B2 application key as the
-credentials — see [PRODUCTION.md](PRODUCTION.md#backblaze-b2). The bucket must
-allow the resulting public media URLs to be read by buyers.
+You normally set only `B2_BUCKET_NAME`, `B2_REGION`, `B2_KEY_ID`, and
+`B2_APPLICATION_KEY` — the S3 endpoint is derived from the region. See
+[PRODUCTION.md](PRODUCTION.md#backblaze-b2). The bucket must allow the resulting
+public media URLs to be read by buyers.
 
-## Background tasks (Celery)
+## Derived data
 
-| Variable | Default | Notes |
-| --- | --- | --- |
-| `CELERY_BROKER_URL` | `redis://localhost:6379/0` | Broker for the route-geometry task. |
-| `CELERY_RESULT_BACKEND` | — | Optional result backend. |
-| `CELERY_TASK_ALWAYS_EAGER` | `false` (base), `true` (local) | When true, tasks run inline with no broker. |
+Route lines and nearby places are rebuilt synchronously on the dataset write
+path (`apps/datasets/tasks.py`). There is no broker, worker, or related
+configuration.

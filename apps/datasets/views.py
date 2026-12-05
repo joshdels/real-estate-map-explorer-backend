@@ -1,7 +1,5 @@
 import json
-from datetime import timedelta
 
-from django.conf import settings
 from django.contrib.gis.geos import Point
 from django.core.serializers import serialize
 from django.http import Http404, HttpResponse
@@ -69,13 +67,12 @@ class DatasetView(APIView):
         # Mirror every listing boundary into PostGIS so saved/edited plot points
         # persist as real geometry, not only inside the JSON blob.
         sync_lot_geometries(saved.payload)
-        # Build route lines in the background so the write returns immediately and
-        # route work never blocks or conflicts with the frontend. With a broker it
-        # is queued; in development/tests it runs eagerly.
-        build_route_geometries.delay(saved.payload)
+        # Rebuild the derived caches inline. At current scale this is cheap enough
+        # to run on the request path, so there is no broker or worker to operate.
+        build_route_geometries(saved.payload)
         # Warm nearby places for any new listing so the map never has to call
         # OpenStreetMap live. Only listings without stored places are fetched.
-        build_nearby_places.delay(saved.payload)
+        build_nearby_places(saved.payload)
         return Response(saved.payload)
 
 
@@ -138,10 +135,11 @@ class PropertyNearbyView(APIView):
     """Publicly serves a listing's stored nearby places.
 
     The map reads neighbourhood amenities from here instead of calling
-    OpenStreetMap live. In production the read path only enqueues a worker, so
-    it returns quickly. Local eager mode performs that same bounded task inline.
-    The durable fetch state distinguishes pending, empty, and failed lookups so
-    clients do not poll forever and successful reloads stay database-only.
+    OpenStreetMap live. The first read for a listing fetches from OpenStreetMap
+    inline and returns the result; later reads are served from the database.
+    The durable fetch state distinguishes ready, empty, and failed lookups so a
+    transient Overpass outage does not wipe good data and successful reloads
+    stay database-only.
     """
 
     permission_classes = [AllowAny]
@@ -201,9 +199,6 @@ class PropertyNearbyView(APIView):
         )
         moved = state.center.distance(center) > 0.00001
         radius_changed = state.radius_m != RADIUS_M
-        pending_stale = state.status == "pending" and (
-            state.updated_at <= timezone.now() - timedelta(minutes=2)
-        )
         retry_due = state.status == "failed" and (
             state.retry_after is None or state.retry_after <= timezone.now()
         )
@@ -212,31 +207,28 @@ class PropertyNearbyView(APIView):
         places = list(NearbyPlace.objects.filter(property_id=property_id))
         if places and state.status == "ready" and not moved and not radius_changed:
             return Response({"places": self._serialize(places), "source": "osm"})
-        should_enqueue = (
-            created or moved or radius_changed or pending_stale or retry_due or explicit_retry
-        )
+        should_fetch = created or moved or radius_changed or retry_due or explicit_retry
         if state.status == "empty" and not moved and not radius_changed and not refresh_empty:
             return Response({"places": [], "source": "empty"})
         if state.status == "failed" and not retry_due and not refresh_empty:
             retry_ms = max(0, int((state.retry_after - timezone.now()).total_seconds() * 1000))
             return Response({"places": [], "source": "error", "retryAfterMs": retry_ms})
 
-        # Production queues the bounded Overpass work; local eager mode runs it
-        # inline so a first click can fill the database without a worker.
-        if should_enqueue:
+        # Run the bounded Overpass work inline so a first read fills the database
+        # and returns the result in the same response.
+        if should_fetch:
             state.center = center
             state.radius_m = RADIUS_M
             state.status = "pending"
             state.retry_after = None
             state.save()
-            build_nearby_for_property.delay(property_id, coordinates)
-            if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
-                places = list(NearbyPlace.objects.filter(property_id=property_id))
-                if places:
-                    return Response({"places": self._serialize(places), "source": "osm"})
-                state.refresh_from_db()
-                if state.status == "empty":
-                    return Response({"places": [], "source": "empty"})
-                if state.status == "failed":
-                    return Response({"places": [], "source": "error", "retryAfterMs": 300000})
+            build_nearby_for_property(property_id, coordinates)
+            places = list(NearbyPlace.objects.filter(property_id=property_id))
+            if places:
+                return Response({"places": self._serialize(places), "source": "osm"})
+            state.refresh_from_db()
+            if state.status == "empty":
+                return Response({"places": [], "source": "empty"})
+            if state.status == "failed":
+                return Response({"places": [], "source": "error", "retryAfterMs": 300000})
         return Response({"places": [], "source": "pending", "retryAfterMs": 2500})

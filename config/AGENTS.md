@@ -1,19 +1,17 @@
 # config/ — Django project configuration
 
-Django configuration only: settings, URL root, WSGI/ASGI entrypoints, and the
-Celery app. **No business logic or models live here** — those belong in `apps/`.
+Django configuration only: settings, URL root, and WSGI/ASGI entrypoints.
+**No business logic or models live here** — those belong in `apps/`.
 Read the root [AGENTS.md](../AGENTS.md) first.
 
 ## Layout
 
 | File | Role |
 | --- | --- |
-| `settings/base.py` | Shared settings: apps, DRF, auth (cookie JWT), CORS/CSRF, Celery, storage, spatial DB. |
-| `settings/local.py` | Development overrides: `DEBUG=True`, eager Celery, relaxed cookies. |
+| `settings/base.py` | Shared settings: apps, DRF, auth (cookie JWT), CORS/CSRF, storage, spatial DB. |
+| `settings/local.py` | Development overrides: `DEBUG=True`, relaxed cookies. |
 | `settings/prod.py` | Production hardening: secure cookies, HTTPS, strict hosts. |
 | `urls.py` | Root URLconf: admin, OpenAPI docs, and the versioned `/api/v1/` includes. |
-| `celery.py` | The Celery app (`config.celery.app`), autodiscovering each app's `tasks.py`. |
-| `__init__.py` | Imports the Celery app so `shared_task` is registered on Django startup. |
 | `wsgi.py` / `asgi.py` | Server entrypoints. |
 
 ## Settings layering
@@ -23,8 +21,8 @@ Read the root [AGENTS.md](../AGENTS.md) first.
 - `base.py` is safe-by-default: `DEBUG=False`, secure cookie flags driven by env
   vars. It must stay importable even without a database (a sqlite fallback keeps
   `manage.py check` working; **spatial features still require PostgreSQL + PostGIS**).
-- `local.py` turns on `DEBUG`, sets `CELERY_TASK_ALWAYS_EAGER=true` so no broker is
-  needed, and loosens cookie/CORS settings for `http://localhost:3000`.
+- `local.py` turns on `DEBUG` and loosens cookie/CORS settings for
+  `http://localhost:3000`.
 - `prod.py` enforces secure, SameSite cookies, HTTPS redirects, and real
   `ALLOWED_HOSTS`. Add deployment hardening here — but **not deployment
   infrastructure** (that waits until requested, per the root rules).
@@ -47,11 +45,9 @@ Read the root [AGENTS.md](../AGENTS.md) first.
 - Keep `/api/v1/` versioning and named URL includes in `urls.py`. New apps are
   `include()`d here.
 
-## Celery
+## Derived data
 
-`config/celery.py` builds the app and `config/__init__.py` imports it so tasks
-register at startup. Tasks themselves live in each app's `tasks.py`
-(currently only `apps/datasets`). Run a worker with
-`celery -A config worker -l info`; broker is `CELERY_BROKER_URL` (default local
-Redis). See [apps/datasets/AGENTS.md](../apps/datasets/AGENTS.md) for what the
-tasks do.
+There is no broker or background worker. The dataset's derived data (route lines
+and nearby places) is rebuilt synchronously on the write path by plain functions
+in each app's `tasks.py` (currently only `apps/datasets`). See
+[apps/datasets/AGENTS.md](../apps/datasets/AGENTS.md) for what they do.

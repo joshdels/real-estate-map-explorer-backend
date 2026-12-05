@@ -12,7 +12,7 @@ apply everywhere. This file adds only what is specific to the app layer.
 | App | Owns | Nested guide |
 | --- | --- | --- |
 | `accounts` | Custom user model, roles, provider assignment, auth endpoints. | [accounts/AGENTS.md](accounts/AGENTS.md) |
-| `datasets` | Blob dataset contract, PostGIS geometry, nearby places, Celery tasks. | [datasets/AGENTS.md](datasets/AGENTS.md) |
+| `datasets` | Blob dataset contract, PostGIS geometry, nearby places, derived-data builders. | [datasets/AGENTS.md](datasets/AGENTS.md) |
 | `media_uploads` | Authenticated property image uploads to local or S3 storage. | [media_uploads/AGENTS.md](media_uploads/AGENTS.md) |
 
 ## Conventions for every app
