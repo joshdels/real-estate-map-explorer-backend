@@ -3,7 +3,7 @@ from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 
-from apps.datasets.geometry import sync_lot_geometries
+from apps.datasets.geometry import sync_lot_geometries, sync_route_geometries
 from apps.datasets.models import AppDataset
 from apps.datasets.serializers import validate_dataset_payload
 
@@ -29,9 +29,11 @@ class Command(BaseCommand):
             dataset.payload = payload
             dataset.save(update_fields=["payload", "updated_at"])
         summary = sync_lot_geometries(payload)
+        routes = sync_route_geometries(payload)
         self.stdout.write(
             self.style.SUCCESS(
                 f"Seeded dataset from {source} "
-                f"({summary['written']} lot geometries written, {summary['removed']} removed)"
+                f"({summary['written']} lot geometries written, {summary['removed']} removed; "
+                f"{routes['written']} route lines written, {routes['removed']} removed)"
             )
         )

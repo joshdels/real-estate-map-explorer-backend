@@ -7,11 +7,11 @@
 
 ## Architecture
 
-- `config/` contains Django configuration only.
+- `config/` contains Django configuration only, including `config/celery.py` (the Celery app) wired in `config/__init__.py`.
 - `core/` contains shared templates and project resources. It is not a Django app.
 - Every Django application belongs under `apps/`.
 - `apps/accounts/` owns the user model, profiles, roles, and authentication endpoints.
-- `apps/datasets/` owns the temporary whole-dataset API used during the Supabase migration.
+- `apps/datasets/` owns the whole-dataset API, the PostGIS lot and route geometry, and the Celery task (`tasks.py`) that builds route lines in the background.
 - `static/` contains shared frontend assets.
 
 ## Rules

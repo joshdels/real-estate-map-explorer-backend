@@ -1,9 +1,12 @@
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework.test import APITestCase
 
-from .geometry import polygon_from_points, sync_lot_geometries
-from .models import AppDataset, LotGeometry
+from . import nearby
+from .geometry import polygon_from_points, sync_lot_geometries, sync_route_geometries
+from .models import AppDataset, LotGeometry, NearbyPlace, RouteGeometry
 
 VALID_DATASET = {"properties": [], "providers": [], "groups": [], "reviews": []}
 
@@ -191,3 +194,147 @@ class LotGeometryTests(APITestCase):
         self.assertEqual(body["type"], "FeatureCollection")
         self.assertEqual(len(body["features"]), 1)
         self.assertEqual(body["features"][0]["geometry"]["type"], "Polygon")
+
+
+def dataset_with_route():
+    return {
+        **VALID_DATASET,
+        "properties": [listing_with_polygon("lot-a", SQUARE)],
+        "destinations": [
+            {
+                "id": "dest-1",
+                "name": "Town hall",
+                "type": "landmark",
+                "coordinates": [10.02, 122.02],
+            }
+        ],
+        "routes": [{"id": "route-1", "propertyId": "lot-a", "destinationId": "dest-1"}],
+    }
+
+
+class RouteGeometryTests(APITestCase):
+    def setUp(self):
+        self.url = reverse("datasets:dataset")
+        self.geojson_url = reverse("datasets:routes-geojson")
+        self.dataset = AppDataset.objects.create(payload=VALID_DATASET)
+
+    def test_sync_builds_line_from_listing_to_destination(self):
+        summary = sync_route_geometries(dataset_with_route())
+        self.assertEqual(summary["written"], 1)
+        route = RouteGeometry.objects.get(property_id="lot-a", destination_id="dest-1")
+        self.assertEqual(route.geom.srid, 4326)
+        self.assertEqual(route.geom.geom_type, "LineString")
+        # Line runs (lng, lat) from the listing point to the destination point.
+        self.assertAlmostEqual(route.geom.coords[0][0], 122.0)
+        self.assertAlmostEqual(route.geom.coords[-1][0], 122.02)
+
+    def test_sync_skips_routes_with_missing_endpoints_and_prunes(self):
+        sync_route_geometries(dataset_with_route())
+        self.assertEqual(RouteGeometry.objects.count(), 1)
+        # A later save without the destination drops the route line.
+        sync_route_geometries(
+            {**VALID_DATASET, "routes": [{"propertyId": "lot-a", "destinationId": "gone"}]}
+        )
+        self.assertEqual(RouteGeometry.objects.count(), 0)
+
+    def test_staff_put_enqueues_route_build_and_persists(self):
+        user = get_user_model().objects.create_user(
+            "staff@example.test", "password", role="employee"
+        )
+        self.client.force_authenticate(user)
+        response = self.client.put(self.url, dataset_with_route(), format="json")
+        self.assertEqual(response.status_code, 200)
+        # CELERY_TASK_ALWAYS_EAGER runs the task inline in tests.
+        self.assertTrue(RouteGeometry.objects.filter(property_id="lot-a").exists())
+
+    def test_geojson_endpoint_is_public_feature_collection(self):
+        sync_route_geometries(dataset_with_route())
+        response = self.client.get(self.geojson_url)
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["type"], "FeatureCollection")
+        self.assertEqual(len(body["features"]), 1)
+        self.assertEqual(body["features"][0]["geometry"]["type"], "LineString")
+
+
+# Two raw OSM nodes as the Overpass API would return them.
+OVERPASS_ELEMENTS = [
+    {"id": 1, "lat": 10.001, "lon": 122.001, "tags": {"amenity": "cafe", "name": "Corner Cafe"}},
+    {"id": 2, "lat": 10.002, "lon": 122.002, "tags": {"shop": "supermarket", "name": "Sam Mart"}},
+]
+
+
+def dataset_with_listing():
+    return {**VALID_DATASET, "properties": [listing_with_polygon("lot-a", SQUARE)]}
+
+
+class NearbyPlacesTests(APITestCase):
+    def setUp(self):
+        self.dataset_url = reverse("datasets:dataset")
+        self.nearby_url = reverse("datasets:property-nearby", args=["lot-a"])
+        self.dataset = AppDataset.objects.create(payload=dataset_with_listing())
+
+    def test_classify_maps_known_tags(self):
+        self.assertEqual(nearby.classify({"amenity": "cafe"}), ("cafe", "Cafe"))
+        self.assertEqual(nearby.classify({"shop": "supermarket"})[0], "groceries")
+        self.assertIsNone(nearby.classify({"amenity": "fountain"}))
+
+    @patch.object(nearby, "fetch_overpass_elements", return_value=OVERPASS_ELEMENTS)
+    def test_sync_stores_places_for_a_listing(self, _mock):
+        written = nearby.sync_property_nearby("lot-a", [10.0, 122.0])
+        self.assertEqual(written, 2)
+        place = NearbyPlace.objects.get(external_id="osm-1")
+        self.assertEqual(place.category, "cafe")
+        self.assertEqual(place.point.srid, 4326)
+        # Stored as (lng, lat); served back to the map as [lat, lng].
+        self.assertAlmostEqual(place.point.x, 122.001)
+
+    @patch.object(nearby, "fetch_overpass_elements", return_value=[])
+    def test_failed_lookup_keeps_existing_rows(self, _mock):
+        NearbyPlace.objects.create(
+            property_id="lot-a",
+            external_id="osm-9",
+            name="Kept",
+            category="cafe",
+            point="POINT(122 10)",
+        )
+        self.assertEqual(nearby.sync_property_nearby("lot-a", [10.0, 122.0]), 0)
+        self.assertTrue(NearbyPlace.objects.filter(external_id="osm-9").exists())
+
+    @patch.object(nearby, "fetch_overpass_elements", return_value=OVERPASS_ELEMENTS)
+    def test_sync_missing_only_fills_listings_without_places(self, mock_fetch):
+        nearby.sync_missing_nearby(self.dataset.payload)
+        self.assertEqual(mock_fetch.call_count, 1)
+        # A second run skips the already-populated listing.
+        nearby.sync_missing_nearby(self.dataset.payload)
+        self.assertEqual(mock_fetch.call_count, 1)
+
+    def test_endpoint_serves_places_immediately_in_eager_mode(self):
+        with patch.object(nearby, "fetch_overpass_elements", return_value=OVERPASS_ELEMENTS):
+            response = self.client.get(self.nearby_url)
+        self.assertEqual(response.status_code, 200)
+        # Nothing is stored yet, so the view triggers a background fetch. In eager
+        # mode that fetch runs inline, so the first request already serves the
+        # freshly stored places instead of making the client poll.
+        self.assertEqual(response.json()["source"], "osm")
+        self.assertEqual(len(response.json()["places"]), 2)
+        self.assertEqual(NearbyPlace.objects.filter(property_id="lot-a").count(), 2)
+
+    def test_endpoint_reports_empty_for_unknown_listing(self):
+        response = self.client.get(
+            reverse("datasets:property-nearby", args=["not-a-listing"])
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["source"], "empty")
+
+    @patch.object(nearby, "fetch_overpass_elements", return_value=OVERPASS_ELEMENTS)
+    def test_endpoint_serves_stored_places(self, _mock):
+        nearby.sync_property_nearby("lot-a", [10.0, 122.0])
+        response = self.client.get(self.nearby_url)
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["source"], "osm")
+        self.assertEqual(len(body["places"]), 2)
+        first = body["places"][0]
+        self.assertIn("category", first)
+        self.assertEqual(len(first["coordinates"]), 2)

@@ -1,6 +1,6 @@
 # API reference
 
-The backend exposes a versioned REST API for the Open Lot Plans Next.js application.
+The backend exposes a versioned REST API for the Smart Property Solutions Next.js application.
 
 ## Interactive documentation
 
@@ -52,6 +52,37 @@ least three polygon points.
 
 This blob endpoint remains available until the normalized-table migration is complete, as required
 by the frontend migration plan in `../real-estate-map-explorer/docs/MIGRATION_DJANGO_DRF.md`.
+
+## Nearby places
+
+`GET /api/v1/properties/<property_id>/nearby` is public and returns the
+neighbourhood amenities (schools, transit, dining, cafes, groceries, health,
+finance) stored for a listing, so the map never calls OpenStreetMap live:
+
+```json
+{
+  "places": [
+    {
+      "id": "osm-123",
+      "name": "Corner Cafe",
+      "category": "cafe",
+      "subtype": "Cafe",
+      "coordinates": [10.001, 122.001],
+      "distanceM": 180
+    }
+  ],
+  "source": "osm"
+}
+```
+
+If a listing has no places stored yet, the response is `{"places": [],
+"source": "pending"}` and a background Celery task
+(`datasets.build_nearby_places`) fetches them from the Overpass API; retry
+shortly and they will be served from the database. Places are also warmed
+automatically after every dataset `PUT`, and the whole set can be (re)built with
+`make backfill-nearby` (add `--force` via `manage.py backfill_nearby --force` to
+refresh listings that already have data). Only the listing's coordinates are ever
+sent to OpenStreetMap.
 
 ## Authentication paths
 

@@ -98,6 +98,10 @@ AWS_STORAGE_BUCKET_NAME = os.getenv("AWS_STORAGE_BUCKET_NAME", "")
 if AWS_STORAGE_BUCKET_NAME:
     AWS_S3_REGION_NAME = os.getenv("AWS_S3_REGION_NAME", "ap-southeast-1")
     AWS_S3_CUSTOM_DOMAIN = os.getenv("AWS_S3_CUSTOM_DOMAIN", "") or None
+    # Set AWS_S3_ENDPOINT_URL to point the S3 backend at an S3-compatible
+    # provider such as Backblaze B2 (e.g. https://s3.us-west-004.backblazeb2.com).
+    # Leave it unset for AWS S3.
+    AWS_S3_ENDPOINT_URL = os.getenv("AWS_S3_ENDPOINT_URL", "") or None
     AWS_QUERYSTRING_AUTH = False
     AWS_DEFAULT_ACL = None
     AWS_S3_FILE_OVERWRITE = False
@@ -148,6 +152,18 @@ REST_AUTH = {
     "JWT_AUTH_SECURE": os.getenv("JWT_AUTH_SECURE", "false").lower() == "true",
     "USER_DETAILS_SERIALIZER": "apps.accounts.serializers.UserSerializer",
 }
+
+# Celery runs route-geometry building in the background so dataset writes return
+# immediately. The broker defaults to local Redis; override with CELERY_BROKER_URL.
+# Local settings and tests set CELERY_TASK_ALWAYS_EAGER so no broker is needed.
+CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
+CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", "") or None
+CELERY_TASK_ALWAYS_EAGER = os.getenv("CELERY_TASK_ALWAYS_EAGER", "false").lower() == "true"
+CELERY_TASK_EAGER_PROPAGATES = True
+CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_TASK_SERIALIZER = "json"
+CELERY_RESULT_SERIALIZER = "json"
+CELERY_TIMEZONE = TIME_ZONE
 
 CORS_ALLOWED_ORIGINS = [
     item for item in os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:3000").split(",") if item
