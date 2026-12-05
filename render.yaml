@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: smart-property-solutions-api
+    name: smart-property-solutions
     runtime: docker
     plan: free
     dockerfilePath: ./.docker/Dockerfile
