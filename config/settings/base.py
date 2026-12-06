@@ -67,9 +67,10 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
-# Lot boundaries are stored as real PostGIS geometry, so the default engine is
-# GeoDjango's PostGIS backend. A sqlite fallback keeps `manage.py check` usable
-# without a database, but spatial features require PostgreSQL + PostGIS.
+_database_url = os.getenv("DATABASE_URL", "").strip().strip('"').strip("'")
+if _database_url:
+    os.environ["DATABASE_URL"] = _database_url
+
 DATABASES = {
     "default": dj_database_url.config(
         default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
